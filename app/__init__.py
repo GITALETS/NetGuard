@@ -6,7 +6,7 @@ en redes domésticas mediante gestión de direcciones IP"
 
 import os
 import click
-from flask import Flask, flash, render_template, send_from_directory
+from flask import Flask, flash, render_template
 from flask_wtf.csrf import CSRFError
 from app.extensions import csrf, db, login_manager, migrate
 from app.models import User  # Importa modelos y registra el cargador de sesión SQLAlchemy
@@ -36,34 +36,13 @@ def create_app(config_name: str | None = None) -> Flask:
     # Registrar blueprints
     register_blueprints(app)
 
-    # Rutas raiz para WPAD/PAC y soporte PWA (sin cachear HTML ni APIs)
+    # Rutas raiz para configuracion asistida PAC/WPAD
     @app.route("/wpad.dat")
     @app.route("/proxy.pac")
     def root_proxy_pac():
         from app.routes.network import proxy_pac
 
         return proxy_pac()
-
-    @app.route("/manifest.webmanifest")
-    def pwa_manifest():
-        resp = send_from_directory(
-            app.static_folder,
-            "manifest.webmanifest",
-            mimetype="application/manifest+json",
-        )
-        resp.headers["Cache-Control"] = "no-cache"
-        return resp
-
-    @app.route("/sw.js")
-    def pwa_service_worker():
-        resp = send_from_directory(
-            app.static_folder,
-            "sw.js",
-            mimetype="application/javascript",
-        )
-        resp.headers["Service-Worker-Allowed"] = "/"
-        resp.headers["Cache-Control"] = "no-cache"
-        return resp
 
     # Variables globales para plantillas Jinja2
     @app.context_processor

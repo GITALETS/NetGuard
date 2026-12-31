@@ -8,7 +8,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initThemeToggle();
   initDesktopSidebarCollapse();
   initMobileSidebar();
-  initPwaSupport();
   initConfirmationModal();
   initPolicyFormHelper();
   initScheduleFormHelper();
@@ -88,17 +87,6 @@ function initDesktopSidebarCollapse() {
     const next = current === "collapsed" ? "expanded" : "collapsed";
     localStorage.setItem("netadmin_sidebar_state", next);
     applyState(next);
-  });
-}
-
-/**
- * Registra el Service Worker mínimo para soporte PWA (solo activos estáticos)
- * cuando el navegador opera en un contexto seguro.
- */
-function initPwaSupport() {
-  if (!window.isSecureContext || !("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("/sw.js").catch(() => {
-    // Registro opcional silencioso en HTTP LAN sin HTTPS
   });
 }
 

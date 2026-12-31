@@ -482,26 +482,22 @@ def test_strict_whitelist_domain_scope_priority_and_temp_allow(app, admin_user):
         assert evaluate_proxy_request("10.0.0.20", "example.com")["allowed"] is False
 
 
-def test_pwa_root_routes_settings_security_and_html_balance(app, client, auth_client, monkeypatch):
-    """Verifica rutas raiz PAC/WPAD/PWA, RBAC de ajustes sensibles y balance de etiquetas HTML."""
+def test_pac_wpad_root_routes_settings_security_and_html_balance(app, client, auth_client, monkeypatch):
+    """Verifica rutas raiz PAC/WPAD, retiro de PWA, RBAC de ajustes sensibles y balance HTML."""
     from html.parser import HTMLParser
-    from app.services.user_service import create_user
 
-    # Rutas publicas PAC/WPAD/PWA
-    for path, expected_sub in (
-        ("/wpad.dat", "FindProxyForURL"),
-        ("/proxy.pac", "FindProxyForURL"),
-        ("/manifest.webmanifest", "NetAdmin"),
-        ("/sw.js", "SERVICE_WORKER"),
-    ):
+    # Rutas publicas PAC/WPAD vigentes
+    for path in ("/wpad.dat", "/proxy.pac"):
         resp = client.get(path)
         assert resp.status_code == 200, f"Fallo en {path}"
-        body = resp.get_data(as_text=True)
-        if path != "/sw.js":
-            assert expected_sub in body
-        else:
-            assert "self.addEventListener" in body
-            assert resp.headers.get("Service-Worker-Allowed") == "/"
+        assert "FindProxyForURL" in resp.get_data(as_text=True)
+
+    # Recursos PWA retirados: deben responder 404 y no referenciarse en el HTML
+    assert client.get("/manifest.webmanifest").status_code == 404
+    assert client.get("/sw.js").status_code == 404
+    home_html = auth_client.get("/").get_data(as_text=True)
+    assert "manifest.webmanifest" not in home_html
+    assert "serviceWorker" not in home_html
 
     # Admin puede alternar lista blanca y reiniciar proxy (mockeado)
     settings_html = auth_client.get("/settings/").get_data(as_text=True)
