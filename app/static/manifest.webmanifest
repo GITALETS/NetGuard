@@ -1,0 +1,26 @@
+{
+  "name": "NetAdmin - Control Wi-Fi Familiar",
+  "short_name": "NetAdmin",
+  "description": "Administración local de dispositivos, permisos y horarios en la red Wi-Fi del hogar.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#131b2e",
+  "theme_color": "#1e293b",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

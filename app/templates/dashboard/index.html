@@ -19,7 +19,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="space-y-5">
+<div class="space-y-6">
 
   <!-- Aviso cuando están cargados los datos de demostración -->
   {% if metrics.has_demo_data %}
@@ -46,7 +46,7 @@
   {% endif %}
 
   <!-- 4 Tarjetas compactas (2x2 en celular, 4 en computadora) -->
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5">
     <a href="{{ url_for('devices.index') }}" class="surface-card p-4 hover:border-blue-500 transition-colors block">
       <div class="text-xs font-semibold theme-text-secondary">Equipos en Casa</div>
       <div class="mt-1.5 text-2xl sm:text-3xl font-bold theme-text-primary">{{ metrics.total_devices }}</div>
@@ -105,14 +105,14 @@
                 </div>
               </div>
 
-              <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
                 {{ device_status_badge(dev.admin_status, dev.admin_status_label) }}
                 {% if current_user.can_modify %}
-                  <a href="{{ url_for('devices.detail', device_id=dev.id, tab='family') }}" class="btn-primary text-xs py-1.5 px-3">
+                  <a href="{{ url_for('devices.detail', device_id=dev.id, tab='family') }}" class="btn-primary text-xs py-1.5 px-3.5">
                     Controlar
                   </a>
                 {% else %}
-                  <a href="{{ url_for('devices.detail', device_id=dev.id) }}" class="btn-secondary text-xs py-1.5 px-3">
+                  <a href="{{ url_for('devices.detail', device_id=dev.id) }}" class="btn-secondary text-xs py-1.5 px-3.5">
                     Ver
                   </a>
                 {% endif %}

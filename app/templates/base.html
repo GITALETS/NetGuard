@@ -4,12 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="csrf-token" content="{{ csrf_token() }}" />
+  <meta name="theme-color" content="#1e293b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="NetAdmin" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}" />
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}" />
   <title>{% block title %}Mi Red en Casa{% endblock %} | {{ PROJECT_SHORT_NAME }}</title>
   <script>
     (function() {
       var saved = localStorage.getItem('netguard_ui_theme') || 'light';
       document.documentElement.setAttribute('data-theme', saved);
       if (saved === 'dark') document.documentElement.classList.add('dark');
+      var sidebarState = localStorage.getItem('netadmin_sidebar_state') || 'expanded';
+      document.documentElement.setAttribute('data-sidebar', sidebarState);
     })();
   </script>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -25,110 +34,113 @@
     <!-- Menú lateral compacto y amigable (250px fijos) -->
     <aside id="app-sidebar" class="app-sidebar-panel fixed lg:static inset-y-0 left-0 z-40 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out shrink-0">
       <!-- Marca de la aplicación -->
-      <div class="p-4 border-b border-slate-800/80 flex items-center justify-between">
-        <a href="{{ url_for('dashboard.index') }}" class="flex items-center gap-3">
+      <div class="p-4 border-b border-slate-800/80 flex items-center justify-between gap-2 sidebar-brand-row">
+        <a href="{{ url_for('dashboard.index') }}" class="flex items-center gap-3 min-w-0" title="Mi Red en Casa">
           <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shrink-0">
             <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
             </svg>
           </div>
-          <div class="min-w-0">
+          <div class="min-w-0 sidebar-label">
             <div class="font-bold text-base theme-text-primary truncate">Mi Red en Casa</div>
             <div class="text-xs theme-text-muted truncate">Control Familiar Wi-Fi</div>
           </div>
         </a>
-        <button id="mobile-menu-close" type="button" class="lg:hidden theme-text-secondary p-1.5 rounded-lg hover:bg-slate-800">
+        <button id="desktop-sidebar-toggle" type="button" class="hidden lg:inline-flex theme-text-secondary p-1.5 rounded-lg hover:bg-slate-800/50 border border-transparent hover:border-slate-700 shrink-0" aria-label="Plegar o expandir menú lateral" aria-expanded="true" title="Plegar menú lateral">
+          <svg class="w-4 h-4 transition-transform duration-150 sidebar-collapse-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+        </button>
+        <button id="mobile-menu-close" type="button" class="lg:hidden theme-text-secondary p-1.5 rounded-lg hover:bg-slate-800" aria-label="Cerrar menú">
           <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
       <!-- Enlaces principales de navegación con iconografía SVG uniforme -->
-      <nav class="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
+      <nav class="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto" aria-label="Navegación principal">
         {% set ep = request.endpoint or '' %}
 
-        <a href="{{ url_for('dashboard.index') }}" class="nav-item-link {% if ep.startswith('dashboard.') %}active{% endif %}">
+        <a href="{{ url_for('dashboard.index') }}" class="nav-item-link {% if ep.startswith('dashboard.') %}active{% endif %}" title="Inicio y Resumen">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>
           </svg>
-          <span>Inicio y Resumen</span>
+          <span class="sidebar-label">Inicio y Resumen</span>
         </a>
 
-        <a href="{{ url_for('devices.index') }}" class="nav-item-link {% if ep.startswith('devices.') %}active{% endif %}">
+        <a href="{{ url_for('devices.index') }}" class="nav-item-link {% if ep.startswith('devices.') %}active{% endif %}" title="Mis Dispositivos">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
           </svg>
-          <span>Mis Dispositivos</span>
+          <span class="sidebar-label">Mis Dispositivos</span>
         </a>
 
-        <a href="{{ url_for('network.monitor') }}" class="nav-item-link {% if ep.startswith('network.') %}active{% endif %}">
+        <a href="{{ url_for('network.monitor') }}" class="nav-item-link {% if ep.startswith('network.') %}active{% endif %}" title="Monitor en Vivo">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"/>
           </svg>
-          <span class="flex-1">Monitor en Vivo</span>
-          <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60 font-semibold">En Vivo</span>
+          <span class="flex-1 sidebar-label">Monitor en Vivo</span>
+          <span class="sidebar-badge text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60 font-semibold">En Vivo</span>
         </a>
 
-        <a href="{{ url_for('policies.index') }}" class="nav-item-link {% if ep.startswith('policies.') %}active{% endif %}">
+        <a href="{{ url_for('policies.index') }}" class="nav-item-link {% if ep.startswith('policies.') %}active{% endif %}" title="Permisos de Acceso">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
           </svg>
-          <span class="flex-1">Permisos de Acceso</span>
+          <span class="flex-1 sidebar-label">Permisos de Acceso</span>
         </a>
 
-        <a href="{{ url_for('schedules.index') }}" class="nav-item-link {% if ep.startswith('schedules.') %}active{% endif %}">
+        <a href="{{ url_for('schedules.index') }}" class="nav-item-link {% if ep.startswith('schedules.') %}active{% endif %}" title="Horarios de Uso">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
           </svg>
-          <span class="flex-1">Horarios de Uso</span>
+          <span class="flex-1 sidebar-label">Horarios de Uso</span>
         </a>
 
-        <a href="{{ url_for('audit.index') }}" class="nav-item-link {% if ep.startswith('audit.') %}active{% endif %}">
+        <a href="{{ url_for('audit.index') }}" class="nav-item-link {% if ep.startswith('audit.') %}active{% endif %}" title="Actividad Reciente">
           <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
           </svg>
-          <span>Actividad Reciente</span>
+          <span class="sidebar-label">Actividad Reciente</span>
         </a>
 
         <div class="pt-3 mt-3 border-t border-slate-800/80">
-          <div class="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider theme-text-muted">Opciones del Hogar</div>
+          <div class="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider theme-text-muted sidebar-label">Opciones del Hogar</div>
 
           {% if current_user.is_admin %}
-          <a href="{{ url_for('users.index') }}" class="nav-item-link {% if ep.startswith('users.') %}active{% endif %}">
+          <a href="{{ url_for('users.index') }}" class="nav-item-link {% if ep.startswith('users.') %}active{% endif %}" title="Cuentas de Usuario">
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
             </svg>
-            <span>Cuentas de Usuario</span>
+            <span class="sidebar-label">Cuentas de Usuario</span>
           </a>
           {% endif %}
 
-          <a href="{{ url_for('settings.index') }}" class="nav-item-link {% if ep.startswith('settings.') %}active{% endif %}">
+          <a href="{{ url_for('settings.index') }}" class="nav-item-link {% if ep.startswith('settings.') %}active{% endif %}" title="Ajustes y Sistema">
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
               <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
             </svg>
-            <span>Ajustes y Sistema</span>
+            <span class="sidebar-label">Ajustes y Sistema</span>
           </a>
         </div>
       </nav>
 
       <!-- Tarjeta de usuario actual y botón de salida -->
-      <div class="p-4 border-t border-slate-800/90 space-y-3">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-full bg-blue-600/15 text-blue-600 flex items-center justify-center font-bold text-xs shrink-0">
+      <div class="p-4 border-t border-slate-800/90 space-y-3 sidebar-user-footer">
+        <div class="flex items-center gap-2.5 sidebar-user-row">
+          <div class="w-8 h-8 rounded-full bg-blue-600/15 text-blue-600 flex items-center justify-center font-bold text-xs shrink-0" title="{{ current_user.full_name }}">
             {{ current_user.full_name[:1]|upper }}
           </div>
-          <div class="min-w-0">
+          <div class="min-w-0 sidebar-label">
             <div class="text-xs font-semibold theme-text-primary truncate">{{ current_user.full_name }}</div>
             <div class="text-[11px] theme-text-muted truncate">{{ current_user.role_label }}</div>
           </div>
         </div>
         <form action="{{ url_for('auth.logout') }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <button type="submit" class="w-full py-2 px-3 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-950/80 text-slate-300 hover:text-rose-200 border border-slate-700 transition-colors flex items-center justify-center gap-2">
+          <button type="submit" class="w-full py-2 px-3 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-950/80 text-slate-300 hover:text-rose-200 border border-slate-700 transition-colors flex items-center justify-center gap-2" title="Cerrar Sesión" aria-label="Cerrar Sesión">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
             </svg>
-            <span>Cerrar Sesión</span>
+            <span class="sidebar-label">Cerrar Sesión</span>
           </button>
         </form>
       </div>
@@ -137,18 +149,18 @@
     <!-- Área principal derecha -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Barra superior limpia con selector de tema visual SVG -->
-      <header class="app-header-bar px-3.5 sm:px-5 lg:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-          <button id="mobile-menu-btn" type="button" class="lg:hidden p-2 rounded-lg bg-slate-800 theme-text-primary border border-slate-700 shrink-0" aria-label="Abrir menú">
+      <header class="app-header-bar px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <button id="mobile-menu-btn" type="button" class="lg:hidden p-2 rounded-lg bg-slate-800 theme-text-primary border border-slate-700 shrink-0 min-h-[40px] min-w-[40px] inline-flex items-center justify-center" aria-label="Abrir menú" aria-controls="app-sidebar">
             <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
           </button>
           <div class="min-w-0">
-            <h1 class="text-base sm:text-lg lg:text-xl font-bold theme-text-primary truncate">{% block page_header %}Mi Red en Casa{% endblock %}</h1>
-            <p class="text-[11px] sm:text-xs lg:text-sm theme-text-secondary truncate">{% block page_subtitle %}Administración sencilla de equipos y horarios familiares{% endblock %}</p>
+            <h1 class="text-base sm:text-lg lg:text-xl font-bold theme-text-primary leading-snug break-words">{% block page_header %}Mi Red en Casa{% endblock %}</h1>
+            <p class="text-[11px] sm:text-xs lg:text-sm theme-text-secondary leading-snug mt-0.5 line-clamp-2 sm:line-clamp-none">{% block page_subtitle %}Administración sencilla de equipos y horarios familiares{% endblock %}</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-2 flex-wrap">
+        <div class="header-actions-group flex items-center gap-2.5 flex-wrap w-full sm:w-auto justify-start sm:justify-end">
           <!-- Conmutador de Tema Claro / Oscuro con iconos SVG -->
           <button id="theme-toggle-btn" type="button" class="btn-secondary text-xs sm:text-sm" title="Cambiar entre Modo Claro y Modo Oscuro">
             <svg id="theme-icon-moon" class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -165,7 +177,7 @@
       </header>
 
       <!-- Mensajes de confirmación o aviso -->
-      <div class="px-3.5 sm:px-5 lg:px-8 pt-3 sm:pt-4 max-w-7xl w-full mx-auto space-y-2">
+      <div class="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 max-w-7xl w-full mx-auto space-y-2.5" aria-live="polite">
         {% with messages = get_flashed_messages(with_categories=true) %}
           {% if messages %}
             {% for category, message in messages %}
@@ -182,12 +194,12 @@
       </div>
 
       <!-- Contenido principal centrado con ancho cómodo de lectura -->
-      <main class="flex-1 px-3.5 sm:px-5 lg:px-8 py-4 sm:py-6 max-w-7xl w-full mx-auto">
+      <main class="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-7xl w-full mx-auto">
         {% block content %}{% endblock %}
       </main>
 
       <!-- Pie de página discreto con espacio inferior en móvil para la barra rápida -->
-      <footer class="px-3.5 sm:px-5 lg:px-8 py-3 pb-24 lg:pb-4 border-t border-slate-800/40 text-[11px] theme-text-muted flex items-center justify-between gap-2 max-w-7xl w-full mx-auto">
+      <footer class="app-footer px-4 sm:px-6 lg:px-8 py-3.5 lg:pb-6 border-t border-slate-800/40 text-[11px] theme-text-muted flex flex-wrap items-center justify-between gap-2 max-w-7xl w-full mx-auto">
         <span>NetGuard Home</span>
         <span>Control Wi-Fi Familiar</span>
       </footer>

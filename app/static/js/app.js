@@ -6,7 +6,9 @@
 
 document.addEventListener("DOMContentLoaded", () => {
   initThemeToggle();
+  initDesktopSidebarCollapse();
   initMobileSidebar();
+  initPwaSupport();
   initConfirmationModal();
   initPolicyFormHelper();
   initScheduleFormHelper();
@@ -61,6 +63,46 @@ function initThemeToggle() {
 }
 
 /**
+ * Permite plegar o expandir el menú lateral en computadoras (>= 1024px)
+ * recordando la preferencia del usuario.
+ */
+function initDesktopSidebarCollapse() {
+  const toggleBtn = document.getElementById("desktop-sidebar-toggle");
+  const htmlEl = document.documentElement;
+  if (!toggleBtn) return;
+
+  const applyState = (state) => {
+    const collapsed = state === "collapsed";
+    htmlEl.setAttribute("data-sidebar", collapsed ? "collapsed" : "expanded");
+    toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    toggleBtn.setAttribute(
+      "title",
+      collapsed ? "Expandir menú lateral" : "Plegar menú lateral",
+    );
+  };
+
+  applyState(localStorage.getItem("netadmin_sidebar_state") || "expanded");
+
+  toggleBtn.addEventListener("click", () => {
+    const current = htmlEl.getAttribute("data-sidebar") || "expanded";
+    const next = current === "collapsed" ? "expanded" : "collapsed";
+    localStorage.setItem("netadmin_sidebar_state", next);
+    applyState(next);
+  });
+}
+
+/**
+ * Registra el Service Worker mínimo para soporte PWA (solo activos estáticos)
+ * cuando el navegador opera en un contexto seguro.
+ */
+function initPwaSupport() {
+  if (!window.isSecureContext || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {
+    // Registro opcional silencioso en HTTP LAN sin HTTPS
+  });
+}
+
+/**
  * Controla el menú lateral en pantallas móviles y tabletas.
  */
 function initMobileSidebar() {
@@ -84,6 +126,11 @@ function initMobileSidebar() {
   toggleBtn.addEventListener("click", openMenu);
   if (closeBtn) closeBtn.addEventListener("click", closeMenu);
   if (backdrop) backdrop.addEventListener("click", closeMenu);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !sidebar.classList.contains("-translate-x-full")) {
+      closeMenu();
+    }
+  });
 }
 
 /**
@@ -1460,15 +1507,15 @@ function initLiveNetworkMonitor() {
                     )
                     .join("");
                   quickAssignForm = `
-                    <form method="POST" action="/network/assign-ip" class="pt-1.5 border-t border-slate-800/60 flex items-center gap-1.5">
+                    <form method="POST" action="/network/assign-ip" class="pt-2 border-t border-slate-800/60 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                       <input type="hidden" name="csrf_token" value="${_escapeHtml(csrfVal)}" />
                       <input type="hidden" name="ip_address" value="${_escapeHtml(host.ip_address)}" />
                       <input type="hidden" name="mac_address" value="${_escapeHtml(host.mac_address || "")}" />
                       <input type="hidden" name="network_scope" value="${_escapeHtml(netScope)}" />
-                      <select name="device_id" class="form-select-dark text-[11px] py-1 px-2 flex-1 min-w-0">
+                      <select name="device_id" class="form-select-dark text-xs py-1.5 px-2 flex-1 min-w-0">
                         ${opts}
                       </select>
-                      <button type="submit" class="btn-secondary text-[11px] py-1 px-2.5 shrink-0">Vincular IP</button>
+                      <button type="submit" class="btn-secondary text-xs py-1.5 px-3 shrink-0">Vincular IP</button>
                     </form>
                   `;
                 }
@@ -1610,6 +1657,7 @@ function initClientLiveStatusPoller() {
   const labelEl = document.getElementById("verdict-label");
   const ipPillEl = document.getElementById("verdict-ip-pill");
   const reasonEl = document.getElementById("verdict-reason");
+  const layerNoteEl = document.getElementById("enforcement-layer-note");
   const identityBoxEl = document.getElementById("device-identity-box");
   const intBox = document.getElementById("intermittent-live-box");
   const intCountdown = document.getElementById("intermittent-countdown");
@@ -1646,6 +1694,8 @@ function initClientLiveStatusPoller() {
       if (ipPillEl && data.ip_address)
         ipPillEl.textContent = `IP: ${data.ip_address}`;
       if (reasonEl) reasonEl.textContent = data.reason;
+      if (layerNoteEl && data.enforcement_note)
+        layerNoteEl.textContent = data.enforcement_note;
 
       if (identityBoxEl) {
         if (data.device) {

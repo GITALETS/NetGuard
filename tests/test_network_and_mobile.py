@@ -4,6 +4,7 @@ Evaluación por IP en Tiempo Real y Vistas Móviles.
 """
 
 from datetime import datetime, timedelta
+import pytest
 from app.models.user import utc_now_naive
 from app.services.device_service import create_device
 from app.services.network_probe_service import detect_local_network_info, evaluate_live_device_access
@@ -313,5 +314,277 @@ def test_wifi_qr_generator_and_proxy_pac(auth_client, client):
     assert qr_data["success"] is True
     assert qr_data["ssid"] == "MiniModem_Tesis"
     assert "<svg" in qr_data["qr_svg"]
+
+
+def test_strict_whitelist_domain_scope_priority_and_temp_allow(app, admin_user):
+    """Comprueba lista blanca estricta, alcance por dominio, prioridad allow/block y vencimiento temporal."""
+    from app.extensions import db
+    from app.models.policy import AccessPolicy
+    from app.services.intermediary_proxy import bump_proxy_policy_version, evaluate_proxy_request
+    from app.services.system_settings_service import get_strict_whitelist_mode, set_strict_whitelist_mode
+
+    with app.app_context():
+        # 1. Lista blanca desactivada por defecto: IP desconocida pasa
+        assert get_strict_whitelist_mode() is False
+        assert evaluate_proxy_request("10.0.0.99", "example.com")["action_code"] == "UNREGISTERED_PASS"
+
+        # Activar lista blanca estricta: IP desconocida bloqueada, pero panel local sigue accesible
+        set_strict_whitelist_mode(True, user_id=admin_user)
+        assert get_strict_whitelist_mode() is True
+        unknown_denied = evaluate_proxy_request("10.0.0.99", "example.com")
+        assert unknown_denied["allowed"] is False
+        assert unknown_denied["action_code"] == "DENY_WHITELIST_UNKNOWN"
+        assert evaluate_live_device_access("10.0.0.99")["verdict_code"] == "whitelist_blocked"
+        assert evaluate_live_device_access("10.0.0.99")["strict_whitelist_enabled"] is True
+
+        self_panel = evaluate_proxy_request("10.0.0.99", "192.168.1.10", target_port=5000, server_ips=("192.168.1.10",))
+        assert self_panel["allowed"] is True
+        assert self_panel["action_code"] == "NETGUARD_SELF"
+
+        # Volver a desactivar para probar reglas de equipos registrados
+        set_strict_whitelist_mode(False, user_id=admin_user)
+
+        now_utc = utc_now_naive()
+        vf_str = (now_utc - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
+
+        # 2. Bloqueo por dominio especifico: NO bloquea todo el internet ni YouTube
+        dev_dom = create_device(
+            {
+                "name": "Equipo Dominio",
+                "ip_address": "10.0.0.10",
+                "network_scope": "10.0.0.0/24",
+                "device_type": "smartphone",
+                "admin_status": "authorized",
+            },
+            user_id=admin_user,
+        )
+        pol_blk_dom = create_policy(
+            {
+                "name": "Bloquear Example Org",
+                "device_id": dev_dom.id,
+                "policy_type": "navigation_restriction",
+                "action": "block",
+                "priority": 30,
+                "valid_from": vf_str,
+                "target_scope": "specific_domain",
+                "target_domain": "example.org",
+            },
+            user_id=admin_user,
+        )
+        bump_proxy_policy_version()
+        ev_dom = evaluate_live_device_access("10.0.0.10")
+        assert ev_dom["verdict_code"] == "restricted"
+        assert evaluate_proxy_request("10.0.0.10", "www.example.org")["allowed"] is False
+        assert evaluate_proxy_request("10.0.0.10", "www.example.net")["allowed"] is True
+        assert evaluate_proxy_request("10.0.0.10", "www.youtube.com")["allowed"] is True
+
+        # 3. Restriccion por dominio especifico: NO inyecta lista de Modo Estudio
+        pol_blk_dom.status = "revoked"
+        db.session.commit()
+        pol_res_dom = create_policy(
+            {
+                "name": "Restringir Example Org",
+                "device_id": dev_dom.id,
+                "policy_type": "navigation_restriction",
+                "action": "restrict",
+                "priority": 30,
+                "valid_from": vf_str,
+                "target_scope": "specific_domain",
+                "target_domain": "example.org",
+            },
+            user_id=admin_user,
+        )
+        bump_proxy_policy_version()
+        ev_res = evaluate_live_device_access("10.0.0.10")
+        assert ev_res["verdict_code"] == "restricted"
+        assert ev_res["verdict_label"] == "Filtro por Dominio Activo"
+        assert evaluate_proxy_request("10.0.0.10", "example.org")["allowed"] is False
+        assert evaluate_proxy_request("10.0.0.10", "example.net")["allowed"] is True
+        assert evaluate_proxy_request("10.0.0.10", "www.youtube.com")["allowed"] is True
+
+        # 4. Prioridad: allow (1) gana sobre block (50), pero admin_status="blocked" siempre prevalece
+        pol_res_dom.status = "revoked"
+        db.session.commit()
+        create_policy(
+            {
+                "name": "Bloqueo Baja Prioridad",
+                "device_id": dev_dom.id,
+                "policy_type": "permanent_access",
+                "action": "block",
+                "priority": 50,
+                "valid_from": vf_str,
+                "target_scope": "all_traffic",
+            },
+            user_id=admin_user,
+        )
+        create_policy(
+            {
+                "name": "Permiso Alta Prioridad",
+                "device_id": dev_dom.id,
+                "policy_type": "permanent_access",
+                "action": "allow",
+                "priority": 1,
+                "valid_from": vf_str,
+                "target_scope": "all_traffic",
+            },
+            user_id=admin_user,
+        )
+        bump_proxy_policy_version()
+        assert evaluate_live_device_access("10.0.0.10")["verdict_code"] == "allowed"
+        assert evaluate_proxy_request("10.0.0.10", "example.net")["allowed"] is True
+        assert evaluate_proxy_request("10.0.0.10", "example.net")["action_code"] == "ALLOW_POLICY_PRIORITY"
+
+        dev_dom.admin_status = "blocked"
+        db.session.commit()
+        bump_proxy_policy_version()
+        assert evaluate_live_device_access("10.0.0.10")["verdict_code"] == "blocked"
+        assert evaluate_proxy_request("10.0.0.10", "example.net")["allowed"] is False
+
+        # 5. Permiso temporal sobre dispositivo pending y vencimiento automatico
+        dev_pending = create_device(
+            {
+                "name": "Invitado Pendiente",
+                "ip_address": "10.0.0.20",
+                "network_scope": "10.0.0.0/24",
+                "device_type": "smartphone",
+                "admin_status": "pending",
+            },
+            user_id=admin_user,
+        )
+        now_utc = utc_now_naive()
+        temp_pol = create_policy(
+            {
+                "name": "Pase Invitado 30m",
+                "device_id": dev_pending.id,
+                "policy_type": "temporary_access",
+                "action": "allow",
+                "priority": 5,
+                "target_scope": "all_traffic",
+                "valid_from": (now_utc - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M"),
+                "valid_until": (now_utc + timedelta(minutes=25)).strftime("%Y-%m-%d %H:%M"),
+            },
+            user_id=admin_user,
+        )
+        bump_proxy_policy_version()
+        assert evaluate_live_device_access("10.0.0.20", utc_ref_dt=now_utc)["verdict_code"] == "allowed"
+        assert evaluate_proxy_request("10.0.0.20", "example.com")["allowed"] is True
+
+        # Evaluacion simulada despues del vencimiento
+        assert evaluate_live_device_access("10.0.0.20", utc_ref_dt=now_utc + timedelta(minutes=40))["verdict_code"] == "pending"
+
+        # Auto-expiracion persistida en BD cuando utc_ref_dt es None
+        temp_pol_row = db.session.get(AccessPolicy, temp_pol.id)
+        temp_pol_row.valid_until = now_utc - timedelta(minutes=1)
+        db.session.commit()
+        bump_proxy_policy_version()
+        assert evaluate_live_device_access("10.0.0.20")["verdict_code"] == "pending"
+        assert db.session.get(AccessPolicy, temp_pol.id).status == "expired"
+        assert evaluate_proxy_request("10.0.0.20", "example.com")["allowed"] is False
+
+
+def test_pwa_root_routes_settings_security_and_html_balance(app, client, auth_client, monkeypatch):
+    """Verifica rutas raiz PAC/WPAD/PWA, RBAC de ajustes sensibles y balance de etiquetas HTML."""
+    from html.parser import HTMLParser
+    from app.services.user_service import create_user
+
+    # Rutas publicas PAC/WPAD/PWA
+    for path, expected_sub in (
+        ("/wpad.dat", "FindProxyForURL"),
+        ("/proxy.pac", "FindProxyForURL"),
+        ("/manifest.webmanifest", "NetAdmin"),
+        ("/sw.js", "SERVICE_WORKER"),
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, f"Fallo en {path}"
+        body = resp.get_data(as_text=True)
+        if path != "/sw.js":
+            assert expected_sub in body
+        else:
+            assert "self.addEventListener" in body
+            assert resp.headers.get("Service-Worker-Allowed") == "/"
+
+    # Admin puede alternar lista blanca y reiniciar proxy (mockeado)
+    settings_html = auth_client.get("/settings/").get_data(as_text=True)
+    csrf_tok = extract_csrf_token(settings_html)
+    wl_resp = auth_client.post(
+        "/settings/whitelist",
+        data={"csrf_token": csrf_tok, "enabled": "1"},
+        follow_redirects=True,
+    )
+    assert wl_resp.status_code == 200
+    assert "Modo Lista Blanca Estricta activado" in wl_resp.get_data(as_text=True)
+
+    monkeypatch.setattr("app.routes.settings.restart_intermediary_proxy_server", lambda flask_app=None: True)
+    rp_resp = auth_client.post(
+        "/settings/restart-proxy",
+        data={"csrf_token": csrf_tok},
+        follow_redirects=True,
+    )
+    assert rp_resp.status_code == 200
+    assert "Proxy Intermediario reiniciado correctamente" in rp_resp.get_data(as_text=True)
+
+    # Balance estructural HTML en todos los modulos principales
+    void_tags = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+
+    class _TagBalanceParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.errors = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in void_tags:
+                self.stack.append(tag)
+
+        def handle_endtag(self, tag):
+            if tag in void_tags:
+                return
+            if not self.stack:
+                self.errors.append(f"Cierre sin apertura: </{tag}>")
+                return
+            if self.stack[-1] == tag:
+                self.stack.pop()
+            else:
+                self.errors.append(f"Desajuste: esperado </{self.stack[-1]}>, recibido </{tag}>")
+
+    for route in ("/", "/devices/", "/network/", "/policies/", "/schedules/", "/audit/", "/users/", "/settings/"):
+        resp = auth_client.get(route)
+        assert resp.status_code == 200, f"Ruta fallo: {route}"
+        parser = _TagBalanceParser()
+        parser.feed(resp.get_data(as_text=True))
+        assert not parser.errors, f"Errores HTML en {route}: {parser.errors[:5]}"
+        assert not parser.stack, f"Etiquetas abiertas sin cerrar en {route}: {parser.stack[-5:]}"
+
+
+@pytest.mark.parametrize("role_name", ["auditor", "operator"])
+def test_non_admin_roles_cannot_toggle_whitelist_or_restart_proxy(client, app, role_name):
+    """Verifica que auditor y operator reciban HTTP 403 al intentar alterar lista blanca o reiniciar proxy."""
+    from app.services.user_service import create_user
+
+    with app.app_context():
+        create_user(
+            username=f"usr_{role_name}_test",
+            email=f"{role_name}@tesis.local",
+            full_name=f"Usuario {role_name}",
+            password="ClaveSeguraRole123!",
+            role=role_name,
+            is_active=True,
+        )
+    login_page = client.get("/auth/login").get_data(as_text=True)
+    login_csrf = extract_csrf_token(login_page)
+    login_ok = client.post(
+        "/auth/login",
+        data={"csrf_token": login_csrf, "username": f"usr_{role_name}_test", "password": "ClaveSeguraRole123!"},
+        follow_redirects=True,
+    )
+    assert login_ok.status_code == 200
+    role_csrf = extract_csrf_token(client.get("/settings/").get_data(as_text=True))
+    assert client.post("/settings/whitelist", data={"csrf_token": role_csrf, "enabled": "0"}).status_code == 403
+    assert client.post("/settings/restart-proxy", data={"csrf_token": role_csrf}).status_code == 403
+
+
 
 

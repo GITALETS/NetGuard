@@ -280,6 +280,8 @@ def detect_local_network_info(port: Optional[int] = None) -> Dict[str, Any]:
 
     mobile_url = f"http://{local_ip}:{resolved_port}"
     client_status_url = f"http://{local_ip}:{resolved_port}/network/mi-acceso"
+    pac_url = f"http://{local_ip}:{resolved_port}/network/proxy.pac"
+    wpad_url = f"http://{local_ip}:{resolved_port}/wpad.dat"
 
     return {
         "local_ip": local_ip,
@@ -295,8 +297,11 @@ def detect_local_network_info(port: Optional[int] = None) -> Dict[str, Any]:
         "is_lan_reachable": local_ip != "127.0.0.1",
         "mobile_url": mobile_url,
         "client_status_url": client_status_url,
+        "pac_url": pac_url,
+        "wpad_url": wpad_url,
         "qr_svg_main": _generate_qr_svg(mobile_url) if local_ip != "127.0.0.1" else None,
         "qr_svg_client": _generate_qr_svg(client_status_url) if local_ip != "127.0.0.1" else None,
+        "qr_svg_pac": _generate_qr_svg(pac_url) if local_ip != "127.0.0.1" else None,
         "detected_at": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -617,22 +622,50 @@ def evaluate_live_device_access(
     local_now = local_ref_dt or datetime.now()
     utc_now = utc_ref_dt or utc_now_naive()
 
+    from app.services.intermediary_proxy import get_proxy_status
+    from app.services.system_settings_service import get_strict_whitelist_mode
+
+    strict_whitelist = get_strict_whitelist_mode()
+    proxy_running = bool(get_proxy_status().get("running"))
+    enforcement_layer = "proxy_active" if proxy_running else "db_and_simulator_only"
+    enforcement_note = (
+        "Proxy intermediario activo: las reglas se aplican en vivo a los clientes que enrutan por el puerto del proxy."
+        if proxy_running
+        else "Solo evaluado en base de datos y simulador: el proxy intermediario no esta activo en este proceso."
+    )
+
     # Buscar dispositivo por IP (priorizando registros reales sobre demo)
     matches = Device.query.filter_by(ip_address=clean_ip).order_by(Device.is_demo.asc(), Device.id.asc()).all()
     device = matches[0] if matches else None
 
     if not device:
+        if strict_whitelist:
+            verdict_code = "whitelist_blocked"
+            verdict_label = "No Autorizado (Lista Blanca Activa)"
+            verdict_color = "rose"
+            reason = (
+                f"La dirección IP {clean_ip} no pertenece a la lista blanca familiar. "
+                "Solicita autorización al administrador para navegar."
+            )
+        else:
+            verdict_code = "unregistered"
+            verdict_label = "Equipo No Registrado en NetGuard"
+            verdict_color = "slate"
+            reason = (
+                f"La dirección IP {clean_ip} está conectada a la red pero aún no ha sido dada de alta "
+                "en el inventario familiar."
+            )
         return {
             "found": False,
             "ip_address": clean_ip,
-            "verdict_code": "unregistered",
-            "verdict_label": "Equipo No Registrado en NetGuard",
-            "verdict_color": "slate",
-            "reason": (
-                f"La dirección IP {clean_ip} está conectada a la red pero aún no ha sido dada de alta "
-                "en el inventario familiar."
-            ),
+            "verdict_code": verdict_code,
+            "verdict_label": verdict_label,
+            "verdict_color": verdict_color,
+            "reason": reason,
             "evaluated_at": local_now.strftime("%d/%m/%Y %H:%M:%S"),
+            "strict_whitelist_enabled": strict_whitelist,
+            "enforcement_layer": enforcement_layer,
+            "enforcement_note": enforcement_note,
             "device": None,
             "active_schedules": [],
             "active_policies": [],
@@ -680,14 +713,44 @@ def evaluate_live_device_access(
         .order_by(AccessPolicy.priority.asc(), AccessPolicy.created_at.desc())
         .all()
     )
+
+    expired_changed = False
+    if utc_ref_dt is None:
+        for pol in device_policies:
+            if pol.valid_until is not None and utc_now >= pol.valid_until:
+                pol.status = "expired"
+                pol.last_evaluated_at = utc_now
+                expired_changed = True
+        if expired_changed:
+            try:
+                from app.extensions import db
+
+                db.session.commit()
+            except Exception:
+                from app.extensions import db
+
+                db.session.rollback()
+
     active_policies_info = []
-    blocking_policy = None
-    restricting_policy = None
+    full_block_policy = None
+    domain_block_policies = []
+    explicit_allow_all_policy = None
+    explicit_allow_domain_policies = []
+    study_policy = None
+    domain_restrict_policies = []
     intermittent_status = None
+    intermittent_global_pause = None
 
     for pol in device_policies:
         if pol.effective_status_at(utc_now) != "active":
             continue
+
+        target_domain = (pol.target_domain or "").strip() or None
+        nav_prof_low = (pol.navigation_profile or "").lower()
+        is_study_pol = pol.action == "restrict" and (
+            pol.observations == "[AUTO_FAMILY_CONTROL]"
+            or any(k in nav_prof_low for k in ("estudio", "recreativ", "adult"))
+        )
 
         cycle_info = None
         if pol.is_intermittent or pol.policy_type == "intermittent_intermediary":
@@ -713,7 +776,7 @@ def evaluate_live_device_access(
             cycle_info = {
                 "policy_id": pol.id,
                 "policy_name": pol.name,
-                "target": pol.target_domain or pol.navigation_profile or "Internet General",
+                "target": target_domain or pol.navigation_profile or "Internet General",
                 "active_minutes": active_m,
                 "pause_minutes": pause_m,
                 "phase": phase,
@@ -724,41 +787,95 @@ def evaluate_live_device_access(
             }
             if intermittent_status is None:
                 intermittent_status = cycle_info
+            if phase == "pause_window" and not target_domain and intermittent_global_pause is None:
+                intermittent_global_pause = cycle_info
 
         active_policies_info.append(
             {
                 "id": pol.id,
                 "name": pol.name,
+                "policy_type": pol.policy_type,
                 "policy_type_label": pol.policy_type_label,
                 "action": pol.action,
                 "action_label": pol.action_label,
-                "target_domain": pol.target_domain,
+                "priority": int(pol.priority or 50),
+                "target_scope": pol.target_scope,
+                "target_domain": target_domain,
                 "navigation_profile": pol.navigation_profile,
+                "observations": pol.observations,
+                "valid_until": pol.valid_until.strftime("%d/%m/%Y %H:%M") if pol.valid_until else None,
                 "is_intermittent": pol.is_intermittent,
                 "cycle_info": cycle_info,
             }
         )
 
-        if pol.action == "block" and blocking_policy is None:
-            blocking_policy = pol
-        elif pol.action == "restrict" and restricting_policy is None:
-            restricting_policy = pol
+        if pol.action == "block":
+            if target_domain or pol.target_scope == "specific_domain":
+                domain_block_policies.append(pol)
+            elif full_block_policy is None:
+                full_block_policy = pol
+        elif pol.action == "allow":
+            if target_domain or pol.target_scope == "specific_domain":
+                explicit_allow_domain_policies.append(pol)
+            elif explicit_allow_all_policy is None:
+                explicit_allow_all_policy = pol
+        elif pol.action == "restrict":
+            if target_domain or pol.target_scope == "specific_domain":
+                domain_restrict_policies.append(pol)
+            if is_study_pol and study_policy is None:
+                study_policy = pol
 
-    # Determinar veredicto final jerárquico en tiempo real
+    # Determinar si un permiso allow global de mayor prioridad levanta un bloqueo de politica o de horario
+    allow_overrides_block = bool(
+        explicit_allow_all_policy is not None
+        and (
+            full_block_policy is None
+            or int(explicit_allow_all_policy.priority or 50) < int(full_block_policy.priority or 50)
+        )
+    )
+
+    # Jerarquia determinista de 8 niveles
     if device.admin_status == "blocked":
+        # Nivel 1: Bloqueo administrativo duro siempre prevalece
         verdict_code = "blocked"
         verdict_label = "Internet Apagado / Bloqueado"
         verdict_color = "rose"
         reason = (
             f"El administrador ha bloqueado el acceso de '{device.name}'. "
-            "Los horarios generales quedan excluidos para este equipo."
+            "Los horarios generales y permisos temporales quedan excluidos."
         )
     elif device.admin_status == "pending":
-        verdict_code = "pending"
-        verdict_label = "Pendiente de Autorización"
-        verdict_color = "slate"
-        reason = "Este equipo está registrado pero aún espera aprobación para navegar."
-    elif triggered_restricted_schedule is not None:
+        # Nivel 2: Pendiente / Invitado con o sin permiso temporal vigente
+        if explicit_allow_all_policy is not None:
+            verdict_code = "allowed"
+            verdict_label = "Permiso Temporal Vigente"
+            verdict_color = "emerald"
+            if explicit_allow_all_policy.valid_until:
+                until_str = explicit_allow_all_policy.valid_until.strftime("%d/%m/%Y %H:%M")
+                reason = (
+                    f"'{device.name}' tiene el permiso temporal '{explicit_allow_all_policy.name}' "
+                    f"(vence: {until_str} UTC). Al expirar regresará a estado pendiente."
+                )
+            else:
+                reason = f"'{device.name}' cuenta con el permiso activo '{explicit_allow_all_policy.name}'."
+        else:
+            verdict_code = "pending"
+            verdict_label = "Pendiente de Autorización"
+            verdict_color = "slate"
+            reason = "Este equipo está registrado pero aún espera aprobación para navegar."
+    elif allow_overrides_block and explicit_allow_all_policy is not None and not (
+        domain_block_policies or domain_restrict_policies or study_policy
+    ):
+        # Nivel 3: Permiso global de mayor prioridad levanta bloqueos de menor prioridad y horarios
+        verdict_code = "allowed"
+        verdict_label = "Permiso Prioritario Activo"
+        verdict_color = "emerald"
+        reason = (
+            f"Aplica la regla prioritaria '{explicit_allow_all_policy.name}' "
+            f"(prioridad {explicit_allow_all_policy.priority})."
+        )
+    elif triggered_restricted_schedule is not None and not allow_overrides_block:
+        # Nivel 4a: Horario restringido vigente
         verdict_code = "schedule_paused"
         verdict_label = "Pausado por Horario Familiar"
         verdict_color = "amber"
@@ -767,13 +884,15 @@ def evaluate_live_device_access(
             f"Actualmente aplica el {scope_tag} '{triggered_restricted_schedule.label}' "
             f"({triggered_restricted_schedule.start_time} a {triggered_restricted_schedule.end_time})."
         )
-    elif allowed_windows_defined and not in_any_allowed_window:
+    elif allowed_windows_defined and not in_any_allowed_window and not allow_overrides_block:
+        # Nivel 4b: Fuera de horario permitido
         verdict_code = "schedule_paused"
         verdict_label = "Fuera de Horario Permitido"
         verdict_color = "amber"
         reason = "Este equipo tiene horarios permitidos configurados y la hora actual está fuera de ventana."
-    elif blocking_policy is not None:
-        if blocking_policy.observations == "[AUTO_FAMILY_CONTROL]":
+    elif full_block_policy is not None and not allow_overrides_block:
+        # Nivel 5: Bloqueo total por politica (sin dominio especifico)
+        if full_block_policy.observations == "[AUTO_FAMILY_CONTROL]":
             verdict_code = "blocked"
             verdict_label = "Pausa Temporal Activa (Internet Pausado)"
             verdict_color = "amber"
@@ -782,34 +901,62 @@ def evaluate_live_device_access(
             verdict_code = "blocked"
             verdict_label = "Bloqueado por Política de Red"
             verdict_color = "rose"
-            reason = f"Política vigente '{blocking_policy.name}' bloquea el tráfico hacia {blocking_policy.target_domain or 'Internet'}."
+            reason = f"Política vigente '{full_block_policy.name}' bloquea el acceso a Internet."
     elif intermittent_status and intermittent_status["phase"] == "pause_window":
+        # Nivel 6: Intermitencia en fase de pausa (global o de dominio especifico)
         verdict_code = "intermittent_pause"
-        verdict_label = "Pausa de Intermitencia Activa"
-        verdict_color = "amber"
-        reason = (
-            f"El intermediario '{intermittent_status['policy_name']}' se encuentra en fase de descanso "
-            f"para {intermittent_status['target']} (reanuda en {intermittent_status['remaining_mmss']})."
-        )
-    elif device.admin_status == "restricted" or restricting_policy is not None or intermittent_status is not None:
+        if intermittent_global_pause is not None:
+            verdict_label = "Pausa de Intermitencia Activa"
+            verdict_color = "amber"
+            reason = (
+                f"El intermediario '{intermittent_status['policy_name']}' se encuentra en fase de descanso "
+                f"para {intermittent_status['target']} (reanuda en {intermittent_status['remaining_mmss']})."
+            )
+        else:
+            verdict_label = f"Pausa de Intermitencia ({intermittent_status['target']})"
+            verdict_color = "amber"
+            reason = (
+                f"El descanso intermitente aplica únicamente a '{intermittent_status['target']}' "
+                f"(reanuda en {intermittent_status['remaining_mmss']}). El resto de sitios sigue accesible."
+            )
+    elif (
+        domain_block_policies
+        or domain_restrict_policies
+        or study_policy is not None
+        or intermittent_status is not None
+        or device.admin_status == "restricted"
+    ):
+        # Nivel 7: Restricciones selectivas por dominio, Modo Estudio o ventana activa intermitente
         verdict_code = "restricted"
-        if restricting_policy and restricting_policy.observations == "[AUTO_FAMILY_CONTROL]" and not intermittent_status:
+        if study_policy is not None and not intermittent_status and not domain_block_policies and not domain_restrict_policies:
             verdict_label = "Modo Estudio y Tareas Activo"
             verdict_color = "cyan"
             reason = f"'{device.name}' opera en Modo Estudio: se permiten páginas escolares y se bloquean videos o redes sociales."
+        elif (domain_block_policies or domain_restrict_policies) and study_policy is None and not intermittent_status:
+            verdict_label = "Filtro por Dominio Activo"
+            verdict_color = "cyan"
+            sample_pol = (domain_block_policies or domain_restrict_policies)[0]
+            reason = (
+                f"Restricción selectiva '{sample_pol.name}' aplicada sobre "
+                f"'{sample_pol.target_domain}'. El resto de navegación permanece permitida."
+            )
+        elif intermittent_status:
+            verdict_label = "Acceso Supervisado / Limitado"
+            verdict_color = "cyan"
+            reason = (
+                f"En ventana activa de intermitencia para '{intermittent_status['target']}' "
+                f"(siguiente pausa en {intermittent_status['remaining_mmss']})."
+            )
+        elif study_policy is not None:
+            verdict_label = "Modo Estudio y Tareas Activo"
+            verdict_color = "cyan"
+            reason = f"'{device.name}' opera en Modo Estudio con filtros adicionales configurados."
         else:
             verdict_label = "Acceso Supervisado / Limitado"
             verdict_color = "cyan"
-            if intermittent_status:
-                reason = (
-                    f"En ventana activa de intermitencia para '{intermittent_status['target']}' "
-                    f"(siguiente pausa en {intermittent_status['remaining_mmss']})."
-                )
-            elif restricting_policy:
-                reason = f"Política supervisada '{restricting_policy.name}': {restricting_policy.navigation_profile or restricting_policy.target_domain or 'Filtro familiar activo'}."
-            else:
-                reason = "Este dispositivo opera en modo supervisado (Pausa / Modo Estudio)."
+            reason = "Este dispositivo opera en modo supervisado (Pausa / Modo Estudio)."
     else:
+        # Nivel 8: Autorizado normal
         verdict_code = "allowed"
         verdict_label = "Internet Libre (Acceso Autorizado)"
         verdict_color = "emerald"
@@ -823,6 +970,9 @@ def evaluate_live_device_access(
         "verdict_color": verdict_color,
         "reason": reason,
         "evaluated_at": local_now.strftime("%d/%m/%Y %H:%M:%S"),
+        "strict_whitelist_enabled": strict_whitelist,
+        "enforcement_layer": enforcement_layer,
+        "enforcement_note": enforcement_note,
         "device": {
             "id": device.id,
             "name": device.name,

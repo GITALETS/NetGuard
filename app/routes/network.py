@@ -22,6 +22,7 @@ from app.services.network_probe_service import (
     scan_active_network,
 )
 from app.services.router_adapter import execute_device_router_sync
+from app.services.system_settings_service import get_strict_whitelist_mode
 from app.services.validators import (
     ValidationError,
     validate_and_normalize_ip,
@@ -60,6 +61,7 @@ def monitor():
         initial_scan=quick_arp,
         devices=devices,
         proxy_status=proxy_status,
+        strict_whitelist_enabled=get_strict_whitelist_mode(),
         configured_scope=current_app.config.get("DEFAULT_NETWORK_SCOPE", "192.168.1.0/24"),
         configured_gateway=current_app.config.get("DEFAULT_GATEWAY_IP", "192.168.1.1"),
     )
@@ -96,23 +98,39 @@ def wifi_qr():
 @network_bp.route("/proxy.pac")
 def proxy_pac():
     """
-    Entrega un archivo Proxy Auto-Config (PAC) estandar para configurar con una sola URL
-    el Intermediario Proxy en Android, iOS o equipos de la red sin tocar el portal local.
+    Entrega un archivo Proxy Auto-Config (PAC) estandar sin secretos ni datos
+    personales. Responde con la IP de la interfaz desde la que entro el cliente
+    para funcionar tanto en Wi-Fi domestico como en zona movil o hotspot.
     """
+    import ipaddress
+
     net_info = detect_local_network_info()
     proxy_status = get_proxy_status()
-    local_ip = net_info["local_ip"]
     proxy_port = proxy_status["port"]
+
+    host_only = (request.host or "").split(":")[0].strip()
+    resolved_ip = net_info["local_ip"]
+    try:
+        ip_obj = ipaddress.ip_address(host_only)
+        if isinstance(ip_obj, ipaddress.IPv4Address) and not (
+            ip_obj.is_loopback or ip_obj.is_unspecified or ip_obj.is_multicast
+        ):
+            resolved_ip = str(ip_obj)
+    except ValueError:
+        pass
+
     pac_body = (
         "function FindProxyForURL(url, host) {\n"
         '  if (isPlainHostName(host) || shExpMatch(host, "127.*") || '
-        f'host == "localhost" || host == "{local_ip}") {{\n'
+        f'host == "localhost" || host == "{resolved_ip}") {{\n'
         '    return "DIRECT";\n'
         "  }\n"
-        f'  return "PROXY {local_ip}:{proxy_port}; DIRECT";\n'
+        f'  return "PROXY {resolved_ip}:{proxy_port}; DIRECT";\n'
         "}\n"
     )
-    return Response(pac_body, mimetype="application/x-ns-proxy-autoconfig")
+    resp = Response(pac_body, mimetype="application/x-ns-proxy-autoconfig")
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
 
 
 @network_bp.route("/scan", methods=["POST"])

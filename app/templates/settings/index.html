@@ -94,6 +94,80 @@
     </div>
   </div>
 
+  <!-- Lista Blanca Estricta y Estabilidad del Proxy Intermediario -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="surface-card p-6 flex flex-col justify-between space-y-4">
+      <div class="space-y-3">
+        <div class="border-b border-slate-800 pb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold theme-text-primary">Lista Blanca Estricta</h2>
+            <p class="text-xs theme-text-secondary">Control para equipos desconocidos en el proxy</p>
+          </div>
+          {% if strict_whitelist_enabled %}
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-950 text-amber-300 border border-amber-700/60">Activa</span>
+          {% else %}
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 theme-text-secondary border border-slate-700">Desactivada</span>
+          {% endif %}
+        </div>
+        <p class="text-xs theme-text-secondary leading-relaxed">
+          Cuando está <strong>Activa</strong>, cualquier dispositivo no registrado que pase por el proxy recibe bloqueo automático hasta que lo registres y autorices. El acceso al portal local sigue disponible para consulta.
+        </p>
+      </div>
+      {% if current_user.is_admin %}
+      <form method="POST" action="{{ url_for('settings.toggle_whitelist') }}" class="pt-2 border-t border-slate-800">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="enabled" value="{{ '0' if strict_whitelist_enabled else '1' }}" />
+        <button type="submit" class="{% if strict_whitelist_enabled %}btn-secondary{% else %}btn-primary{% endif %} w-full">
+          {% if strict_whitelist_enabled %}Desactivar Lista Blanca Estricta{% else %}Activar Lista Blanca Estricta{% endif %}
+        </button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="surface-card p-6 flex flex-col justify-between space-y-4">
+      <div class="space-y-3">
+        <div class="border-b border-slate-800 pb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold theme-text-primary">Servicio Proxy Intermediario</h2>
+            <p class="text-xs theme-text-secondary">Puerto local TCP {{ proxy_status.port }} (proceso unificado)</p>
+          </div>
+          {% if proxy_status.healthy %}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-700/60">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>Saludable
+            </span>
+          {% else %}
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-950 text-amber-300 border border-amber-700/60">En espera</span>
+          {% endif %}
+        </div>
+        <div class="surface-subtle p-3.5 text-xs space-y-1 theme-text-secondary">
+          <div><strong>Inicio:</strong> {{ proxy_status.started_at or 'No iniciado en este proceso' }}</div>
+          <div><strong>Reinicios automáticos / manuales:</strong> {{ proxy_status.restart_count or 0 }}</div>
+          <div><strong>Versión de políticas en memoria:</strong> {{ proxy_status.policy_version }}</div>
+        </div>
+      </div>
+      {% if current_user.is_admin %}
+      <form method="POST" action="{{ url_for('settings.restart_proxy') }}" class="pt-2 border-t border-slate-800">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <button type="submit" class="btn-secondary w-full">
+          Reiniciar Servicio Proxy
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Información sobre operación local e independencia de la computadora -->
+  <details class="surface-card p-5 text-xs theme-text-secondary">
+    <summary class="cursor-pointer text-sm font-bold theme-text-secondary hover:underline">
+      Operación local e independencia de la computadora
+    </summary>
+    <div class="mt-3 pt-3 border-t border-slate-800 space-y-2 leading-relaxed">
+      <p><strong>Administrar desde el teléfono:</strong> Mientras este servidor permanezca encendido, cualquier administrador u operador puede gestionar toda la red desde su celular mediante navegador o instalando NetAdmin como acceso directo (PWA).</p>
+      <p><strong>Si la computadora se apaga:</strong> Flask, MySQL y el Proxy Intermediario (puerto 8888) residen en este equipo. Si se apaga, la administración y el filtrado se detienen hasta que vuelva a iniciar (o hasta migrarlos a un servidor local dedicado encendido 24/7, como una mini-PC o Raspberry Pi en la misma LAN).</p>
+      <p>Para inicio automático en Windows con reintentos ante fallos, ejecuta <code class="font-mono-code">scripts\instalar_inicio_automatico.ps1</code>.</p>
+    </div>
+  </details>
+
   <!-- Modo de Operación del Router -->
   <div class="surface-card p-6 space-y-4">
     <div class="border-b border-slate-800 pb-3 flex flex-wrap items-center justify-between gap-2">

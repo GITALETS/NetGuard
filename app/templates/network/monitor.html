@@ -7,24 +7,15 @@
   <a href="{{ url_for('network.client_status') }}" class="btn-secondary text-xs sm:text-sm">
     Estado de mi Teléfono
   </a>
-  <button type="button" id="btn-live-scan-top" class="btn-primary text-xs sm:text-sm inline-flex items-center gap-1.5">
-    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-      <line x1="12" y1="20" x2="12.01" y2="20" />
-    </svg>
-    <span>Buscar Equipos</span>
-  </button>
 {% endblock %}
 
 {% block content %}
-<div class="space-y-5">
+<div class="space-y-6">
 
-  <!-- Barra de Wi-Fi Actual y Aviso solo si cambió de módem/hotspot -->
-  <div class="surface-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <div class="flex items-center gap-3">
-      <div class="w-9 h-9 rounded-xl bg-emerald-950 text-emerald-400 border border-emerald-700/60 flex items-center justify-center shrink-0">
+  <!-- Barra de Wi-Fi Actual, Capa de Aplicacion y Aviso solo si cambió de módem/hotspot -->
+  <div class="surface-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div class="flex items-start sm:items-center gap-3 min-w-0">
+      <div class="w-10 h-10 rounded-xl bg-emerald-950 text-emerald-400 border border-emerald-700/60 flex items-center justify-center shrink-0">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M5 12.55a11 11 0 0 1 14.08 0" />
           <path d="M1.42 9a16 16 0 0 1 21.16 0" />
@@ -32,28 +23,31 @@
           <line x1="12" y1="20" x2="12.01" y2="20" />
         </svg>
       </div>
-      <div>
-        <div class="text-sm font-bold theme-text-primary">
+      <div class="min-w-0 space-y-1">
+        <div class="text-sm font-bold theme-text-primary break-words">
           {% if net_info.wifi_ssid %}
             Conectado a Wi-Fi: {{ net_info.wifi_ssid }}
           {% else %}
             Red Local Detectada ({{ net_info.network_scope }})
           {% endif %}
         </div>
-        <div class="text-xs theme-text-secondary">
+        <div class="text-xs theme-text-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
           {% if proxy_status.running %}
-            Filtro web en vivo activo &bull; Servidor <code class="font-mono-code text-cyan-400">{{ net_info.local_ip }}</code> Puerto <code class="font-mono-code text-cyan-400">{{ proxy_status.port }}</code>
+            <span>Filtro web activo &bull; <code class="font-mono-code text-cyan-400">{{ net_info.local_ip }}:{{ proxy_status.port }}</code></span>
           {% else %}
-            Monitor de red listo para buscar equipos conectados
+            <span>Solo evaluado en base de datos y simulador</span>
           {% endif %}
+          <a href="{{ url_for('settings.index') }}" class="px-2 py-0.5 rounded-full text-[11px] font-semibold {% if strict_whitelist_enabled %}bg-amber-950 text-amber-300 border border-amber-700/60{% else %}bg-slate-800 theme-text-secondary border border-slate-700{% endif %}">
+            Lista blanca: {{ 'Estricta' if strict_whitelist_enabled else 'Abierta' }}
+          </a>
         </div>
       </div>
     </div>
 
     {% if configured_scope != net_info.network_scope and current_user.can_modify and net_info.is_lan_reachable %}
-      <form method="POST" action="{{ url_for('network.adopt_subnet') }}">
+      <form method="POST" action="{{ url_for('network.adopt_subnet') }}" class="shrink-0">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-        <button type="submit" class="btn-primary text-xs">
+        <button type="submit" class="btn-primary text-xs w-full sm:w-auto">
           Adaptar a este Wi-Fi ({{ net_info.network_scope }})
         </button>
       </form>
@@ -141,17 +135,17 @@
             </div>
 
             {% if not host.registered_device and not host.is_this_server and not host.is_gateway and current_user.can_modify and devices %}
-              <form method="POST" action="{{ url_for('network.assign_ip_to_saved_device') }}" class="pt-1.5 border-t border-slate-800/60 flex items-center gap-1.5">
+              <form method="POST" action="{{ url_for('network.assign_ip_to_saved_device') }}" class="pt-2 border-t border-slate-800/60 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                 <input type="hidden" name="ip_address" value="{{ host.ip_address }}" />
                 <input type="hidden" name="mac_address" value="{{ host.mac_address or '' }}" />
                 <input type="hidden" name="network_scope" value="{{ net_info.network_scope }}" />
-                <select name="device_id" class="form-select-dark text-[11px] py-1 px-2 flex-1 min-w-0" aria-label="Vincular IP a equipo guardado">
+                <select name="device_id" class="form-select-dark text-xs py-1.5 px-2 flex-1 min-w-0" aria-label="Vincular IP a equipo guardado">
                   {% for saved_dev in devices %}
                     <option value="{{ saved_dev.id }}">Es: {{ saved_dev.name }} ({{ saved_dev.ip_address }})</option>
                   {% endfor %}
                 </select>
-                <button type="submit" class="btn-secondary text-[11px] py-1 px-2.5 shrink-0" title="Actualizar la IP del equipo guardado con esta IP">
+                <button type="submit" class="btn-secondary text-xs py-1.5 px-3 shrink-0" title="Actualizar la IP del equipo guardado con esta IP">
                   Vincular IP
                 </button>
               </form>
@@ -272,9 +266,35 @@
             {% endfor %}
           {% else %}
             <div class="py-6 text-center text-xs theme-text-muted">
-              Aún no pasan conexiones por el filtro. Configura el Proxy Manual en el teléfono y abre cualquier página.
+              Aún no pasan conexiones por el filtro. Configura el Proxy Manual o PAC en el teléfono y abre cualquier página.
             </div>
           {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Configuracion asistida por PAC / WPAD (sin mezclar con QR de Wi-Fi ni portal) -->
+    <div class="surface-subtle p-4 flex flex-col sm:flex-row items-center gap-4 border border-slate-800/80">
+      {% if net_info.qr_svg_pac %}
+        <div class="w-24 h-24 bg-white p-1.5 rounded-xl border border-slate-300 shadow-sm shrink-0">
+          {{ net_info.qr_svg_pac|safe }}
+        </div>
+      {% endif %}
+      <div class="space-y-1.5 text-center sm:text-left min-w-0 flex-1">
+        <div class="text-xs font-bold theme-text-primary">Enlace PAC (Configuración Asistida de Proxy)</div>
+        <p class="text-[11px] theme-text-secondary leading-relaxed">
+          Alternativa para evitar escribir IP y puerto por separado en clientes compatibles. Este QR únicamente comparte la URL del archivo PAC; no instala perfiles ni obliga a aplicaciones que ignoren el proxy.
+        </p>
+        <div class="flex flex-wrap items-center gap-2 justify-center sm:justify-start pt-0.5">
+          <code id="pac-url-code" class="font-mono-code text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 text-cyan-300 border border-slate-700 select-all break-all">
+            {{ net_info.pac_url }}
+          </code>
+          <button type="button" data-copy-target="pac-url-code" class="btn-secondary text-xs py-1 px-2.5">
+            Copiar URL PAC
+          </button>
+          <a href="{{ net_info.wpad_url }}" target="_blank" rel="noopener" class="text-[11px] text-blue-400 hover:underline font-medium">
+            Ver /wpad.dat
+          </a>
         </div>
       </div>
     </div>

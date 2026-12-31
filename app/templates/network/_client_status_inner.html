@@ -11,7 +11,7 @@
     </div>
 
     <!-- Tarjeta principal de veredicto -->
-    <div id="verdict-banner" class="p-4 rounded-2xl border space-y-2
+    <div id="verdict-banner" aria-live="polite" class="p-4 rounded-2xl border space-y-2
       {% if evaluation.verdict_color == 'emerald' %}bg-emerald-950/70 border-emerald-700/70 text-emerald-200
       {% elif evaluation.verdict_color == 'amber' %}bg-amber-950/70 border-amber-700/70 text-amber-200
       {% elif evaluation.verdict_color == 'rose' %}bg-rose-950/70 border-rose-700/70 text-rose-200
@@ -22,6 +22,9 @@
         <span id="verdict-ip-pill" class="font-mono-code text-xs px-2 py-0.5 rounded bg-slate-900/60">IP: {{ evaluation.ip_address }}</span>
       </div>
       <p id="verdict-reason" class="text-xs sm:text-sm leading-relaxed">{{ evaluation.reason }}</p>
+      <p id="enforcement-layer-note" class="text-[11px] opacity-85 pt-1 border-t border-current/15">
+        {{ evaluation.enforcement_note }}
+      </p>
     </div>
 
     <!-- Indicador de Intermediario de Intermitencia en tiempo real -->

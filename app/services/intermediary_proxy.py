@@ -43,9 +43,16 @@ _proxy_events_lock = threading.Lock()
 _proxy_events: deque = deque(maxlen=50)
 
 # Estado del demonio de proxy en ejecucion
+_proxy_lock = threading.Lock()
 _proxy_server_instance: Optional[socketserver.ThreadingTCPServer] = None
+_proxy_server_thread: Optional[threading.Thread] = None
 _proxy_server_port: int = int(os.environ.get("NETGUARD_PROXY_PORT", "8888"))
 _proxy_running: bool = False
+_proxy_started_at: Optional[str] = None
+_proxy_restart_count: int = 0
+_proxy_last_error: Optional[str] = None
+_proxy_watchdog_started: bool = False
+_proxy_config: Dict[str, Any] = {}
 _local_ips_cache: Tuple[float, Tuple[str, ...]] = (0.0, ())
 
 
@@ -167,12 +174,18 @@ def get_proxy_policy_version() -> int:
 
 
 def get_proxy_status() -> Dict[str, Any]:
-    """Devuelve el estado tecnico actual y los ultimos eventos interceptados por el proxy."""
+    """Devuelve el estado tecnico actual, salud y ultimos eventos interceptados por el proxy."""
     with _proxy_events_lock:
         recent = list(_proxy_events)
+    thread_alive = bool(_proxy_server_thread and _proxy_server_thread.is_alive())
+    healthy = bool(_proxy_running and thread_alive)
     return {
         "running": _proxy_running,
+        "healthy": healthy,
         "port": _proxy_server_port,
+        "started_at": _proxy_started_at,
+        "restart_count": _proxy_restart_count,
+        "last_error": _proxy_last_error,
         "policy_version": get_proxy_policy_version(),
         "recent_events": recent,
     }
@@ -263,35 +276,92 @@ def evaluate_proxy_request(
     dev_name = dev["name"] if dev else None
 
     if not ev.get("found"):
-        res = {
-            "allowed": True,
-            "action_code": "UNREGISTERED_PASS",
-            "reason": "Equipo aun sin registrar en NetGuard (trafico permitido por defecto).",
-            "device_name": None,
-        }
+        if ev.get("strict_whitelist_enabled"):
+            res = {
+                "allowed": False,
+                "action_code": "DENY_WHITELIST_UNKNOWN",
+                "reason": ev.get("reason") or "Dispositivo desconocido fuera de la lista blanca familiar.",
+                "device_name": None,
+            }
+        else:
+            res = {
+                "allowed": True,
+                "action_code": "UNREGISTERED_PASS",
+                "reason": "Equipo aun sin registrar en NetGuard (trafico permitido por defecto).",
+                "device_name": None,
+            }
         _decision_cache[cache_key] = (now_ts, res)
         return res
 
     verdict = ev.get("verdict_code")
+    dev_admin_status = (dev or {}).get("admin_status")
 
-    # 1. Bloqueo administrativo total, pausa familiar o pausa por horario
-    if verdict in ("blocked", "schedule_paused", "pending"):
+    # 1. Bloqueo administrativo duro siempre prevalece sobre cualquier politica o permiso temporal
+    if dev_admin_status == "blocked":
         res = {
             "allowed": False,
-            "action_code": f"DENY_{verdict.upper()}",
-            "reason": ev.get("reason") or "Acceso bloqueado o pausado por NetGuard.",
+            "action_code": "DENY_BLOCKED",
+            "reason": ev.get("reason") or "Equipo bloqueado administrativamente.",
             "device_name": dev_name,
         }
         _decision_cache[cache_key] = (now_ts, res)
         return res
 
-    # 2. Evaluacion de politicas especificas por dominio y ciclos de intermitencia
-    for pol in ev.get("active_policies", []):
-        target_domain = pol.get("target_domain")
+    # 2. Dispositivo pendiente sin permiso temporal vigente
+    if verdict == "pending":
+        res = {
+            "allowed": False,
+            "action_code": "DENY_PENDING",
+            "reason": ev.get("reason") or "Equipo pendiente de autorizacion.",
+            "device_name": dev_name,
+        }
+        _decision_cache[cache_key] = (now_ts, res)
+        return res
+
+    # 3. Pausa por horario familiar (si no fue levantada por un permiso prioritario)
+    if verdict == "schedule_paused":
+        res = {
+            "allowed": False,
+            "action_code": "DENY_SCHEDULE_PAUSED",
+            "reason": ev.get("reason") or "Pausado por horario familiar.",
+            "device_name": dev_name,
+        }
+        _decision_cache[cache_key] = (now_ts, res)
+        return res
+
+    # 4. Evaluacion ordenada por prioridad (priority ASC) de politicas activas
+    active_policies = ev.get("active_policies", [])
+    has_domain_or_intermittent = False
+    has_study_policy = False
+
+    for pol in active_policies:
+        target_domain = (pol.get("target_domain") or "").strip() or None
         nav_profile = (pol.get("navigation_profile") or "").lower()
         cycle = pol.get("cycle_info")
+        is_study = pol["action"] == "restrict" and (
+            pol.get("observations") == "[AUTO_FAMILY_CONTROL]"
+            or any(k in nav_profile for k in ("estudio", "recreativ", "adult"))
+        )
 
-        # Politica de intermitencia activa
+        if target_domain or cycle is not None:
+            has_domain_or_intermittent = True
+        if is_study:
+            has_study_policy = True
+
+        # Permiso allow explicito de mayor prioridad (ej. excepcion temporal sobre bloqueo menor)
+        if pol["action"] == "allow":
+            if not target_domain or _matches_target_list(clean_host, target_domain):
+                res = {
+                    "allowed": True,
+                    "action_code": "ALLOW_POLICY_PRIORITY",
+                    "reason": f"Permitido por regla prioritaria '{pol['name']}'.",
+                    "device_name": dev_name,
+                }
+                _decision_cache[cache_key] = (now_ts, res)
+                return res
+            continue
+
+        # Politica de intermitencia activa (solo afecta su dominio objetivo si existe)
         if cycle is not None:
             applies_to_host = True if not target_domain else _matches_target_list(clean_host, target_domain)
             if applies_to_host:
@@ -307,7 +377,6 @@ def evaluate_proxy_request(
                     }
                     _decision_cache[cache_key] = (now_ts, res)
                     return res
-                # En ventana activa de intermitencia para este dominio
                 continue
 
         # Politica de bloqueo total o sobre dominio especifico
@@ -322,19 +391,19 @@ def evaluate_proxy_request(
                 _decision_cache[cache_key] = (now_ts, res)
                 return res
 
-        # Politica de restriccion / Modo Estudio
+        # Politica de restriccion por dominio especifico o Modo Estudio
         if pol["action"] == "restrict":
-            if target_domain and _matches_target_list(clean_host, target_domain):
-                res = {
-                    "allowed": False,
-                    "action_code": "DENY_DOMAIN_FILTER",
-                    "reason": f"Dominio filtrado por regla '{pol['name']}'.",
-                    "device_name": dev_name,
-                }
-                _decision_cache[cache_key] = (now_ts, res)
-                return res
-
-            if "estudio" in nav_profile or "recreativ" in nav_profile or "adult" in nav_profile:
+            if target_domain:
+                if _matches_target_list(clean_host, target_domain):
+                    res = {
+                        "allowed": False,
+                        "action_code": "DENY_DOMAIN_FILTER",
+                        "reason": f"Dominio filtrado por regla '{pol['name']}'.",
+                        "device_name": dev_name,
+                    }
+                    _decision_cache[cache_key] = (now_ts, res)
+                    return res
+            elif is_study:
                 if any(_domain_matches(clean_host, d) for d in STUDY_BLOCKED_DOMAINS):
                     res = {
                         "allowed": False,
@@ -345,10 +414,9 @@ def evaluate_proxy_request(
                     _decision_cache[cache_key] = (now_ts, res)
                     return res
 
-    # 3. Si el dispositivo esta marcado manualmente como 'restricted' sin politica explicita,
-    # verificar si el ultimo estado familiar fue Pausa Temporal o Modo Estudio
-    if verdict == "restricted":
-        # Si no hubo politica de Estudio que ya permitiera este dominio, bloquear dominios recreativos por seguridad
+    # 5. Fallback de Modo Estudio solo cuando el equipo esta restringido manualmente
+    # y NO tiene reglas especificas por dominio o intermitencia (evita bloquear trafico no objetivo)
+    if dev_admin_status == "restricted" and not has_domain_or_intermittent and not has_study_policy:
         if any(_domain_matches(clean_host, d) for d in STUDY_BLOCKED_DOMAINS):
             res = {
                 "allowed": False,
@@ -605,6 +673,33 @@ class _ThreadedProxyServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
+def _proxy_watchdog_loop() -> None:
+    """Supervisa el hilo del proxy cada 10s y lo relanza si se detiene inesperadamente."""
+    while True:
+        time.sleep(10.0)
+        cfg = dict(_proxy_config)
+        if not cfg.get("flask_app"):
+            continue
+        alive = bool(_proxy_server_thread and _proxy_server_thread.is_alive())
+        if _proxy_running and not alive:
+            restart_intermediary_proxy_server(
+                flask_app=cfg["flask_app"],
+                host=cfg.get("host", "0.0.0.0"),
+                port=cfg.get("port", 8888),
+                flask_port=cfg.get("flask_port", 5000),
+                server_ips=cfg.get("server_ips"),
+            )
+
+
+def _start_watchdog_once() -> None:
+    global _proxy_watchdog_started
+    if _proxy_watchdog_started:
+        return
+    t = threading.Thread(target=_proxy_watchdog_loop, name="NetAdminProxyWatchdog", daemon=True)
+    t.start()
+    _proxy_watchdog_started = True
+
+
 def start_intermediary_proxy_server(
     flask_app,
     host: str = "0.0.0.0",
@@ -613,27 +708,93 @@ def start_intermediary_proxy_server(
     server_ips: Optional[Tuple[str, ...]] = None,
 ) -> Optional[socketserver.TCPServer]:
     """
-    Inicia en un hilo demonio el servidor Proxy Intermediario HTTP/HTTPS.
+    Inicia en un hilo demonio el servidor Proxy Intermediario HTTP/HTTPS con watchdog.
     Devuelve la instancia del servidor o None si el puerto ya estaba ocupado.
     """
-    global _proxy_server_instance, _proxy_server_port, _proxy_running
-    if _proxy_server_instance is not None:
-        return _proxy_server_instance
+    global _proxy_server_instance, _proxy_server_thread, _proxy_server_port
+    global _proxy_running, _proxy_started_at, _proxy_last_error, _proxy_config
 
-    try:
-        server = _ThreadedProxyServer((host, port), _IntermediaryTCPHandler)
-        server.flask_app = flask_app  # type: ignore[attr-defined]
-        server.flask_port = flask_port  # type: ignore[attr-defined]
-        server.proxy_port = port  # type: ignore[attr-defined]
-        server.server_ips = tuple(server_ips or ())  # type: ignore[attr-defined]
+    with _proxy_lock:
+        if _proxy_server_instance is not None and _proxy_server_thread and _proxy_server_thread.is_alive():
+            return _proxy_server_instance
 
-        thread = threading.Thread(target=server.serve_forever, name="NetGuardProxyIntermediary", daemon=True)
-        thread.start()
+        _proxy_config = {
+            "flask_app": flask_app,
+            "host": host,
+            "port": port,
+            "flask_port": flask_port,
+            "server_ips": tuple(server_ips or ()),
+        }
 
-        _proxy_server_instance = server
-        _proxy_server_port = port
-        _proxy_running = True
-        return server
-    except OSError:
+        try:
+            server = _ThreadedProxyServer((host, port), _IntermediaryTCPHandler)
+            server.flask_app = flask_app  # type: ignore[attr-defined]
+            server.flask_port = flask_port  # type: ignore[attr-defined]
+            server.proxy_port = port  # type: ignore[attr-defined]
+            server.server_ips = tuple(server_ips or ())  # type: ignore[attr-defined]
+
+            thread = threading.Thread(target=server.serve_forever, name="NetGuardProxyIntermediary", daemon=True)
+            thread.start()
+
+            _proxy_server_instance = server
+            _proxy_server_thread = thread
+            _proxy_server_port = port
+            _proxy_running = True
+            _proxy_started_at = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+            _proxy_last_error = None
+            _start_watchdog_once()
+            return server
+        except OSError as exc:
+            _proxy_running = False
+            _proxy_last_error = str(exc)
+            return None
+
+
+def restart_intermediary_proxy_server(
+    flask_app=None,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    flask_port: Optional[int] = None,
+    server_ips: Optional[Tuple[str, ...]] = None,
+) -> bool:
+    """Detiene limpiamente la instancia previa del proxy y levanta una nueva."""
+    global _proxy_server_instance, _proxy_server_thread, _proxy_running, _proxy_restart_count, _proxy_last_error
+
+    cfg = dict(_proxy_config)
+    app_ref = flask_app or cfg.get("flask_app")
+    if app_ref is None:
+        _proxy_last_error = "No existe referencia activa de la aplicacion Flask para reiniciar el proxy."
+        return False
+
+    resolved_host = host or cfg.get("host", "0.0.0.0")
+    resolved_port = int(port or cfg.get("port", _proxy_server_port))
+    resolved_flask_port = int(flask_port or cfg.get("flask_port", 5000))
+    resolved_ips = tuple(server_ips if server_ips is not None else cfg.get("server_ips", ()))
+
+    with _proxy_lock:
+        old = _proxy_server_instance
+        _proxy_server_instance = None
         _proxy_running = False
-        return None
+
+    if old is not None:
+        try:
+            old.shutdown()
+            old.server_close()
+        except Exception:
+            pass
+
+    if _proxy_server_thread is not None and _proxy_server_thread.is_alive():
+        _proxy_server_thread.join(timeout=2.0)
+
+    bump_proxy_policy_version()
+    srv = start_intermediary_proxy_server(
+        app_ref,
+        host=resolved_host,
+        port=resolved_port,
+        flask_port=resolved_flask_port,
+        server_ips=resolved_ips,
+    )
+    if srv is not None:
+        _proxy_restart_count += 1
+        return True
+    return False

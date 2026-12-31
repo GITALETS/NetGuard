@@ -77,23 +77,21 @@
       <div class="block md:hidden p-3 space-y-3">
         {% for dev in devices %}
           <div class="surface-subtle p-4 space-y-3 border border-slate-800/80">
-            <div class="flex items-start justify-between gap-2.5">
-              <div class="flex items-center gap-2.5 min-w-0">
+            <div class="flex flex-col gap-2">
+              <div class="flex items-start gap-2.5 min-w-0">
                 <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
                   {{ device_type_icon(dev.device_type) }}
                 </div>
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <a href="{{ url_for('devices.detail', device_id=dev.id) }}" class="font-bold text-sm theme-text-primary hover:underline truncate">
-                      {{ dev.name }}
-                    </a>
-                    {{ demo_badge(dev.is_demo) }}
-                  </div>
-                  <div class="text-xs font-mono-code theme-text-secondary">{{ dev.ip_address }}</div>
+                <div class="min-w-0 flex-1">
+                  <a href="{{ url_for('devices.detail', device_id=dev.id) }}" class="font-bold text-sm theme-text-primary hover:underline break-words leading-snug block">
+                    {{ dev.name }}
+                  </a>
+                  <div class="text-xs font-mono-code theme-text-secondary mt-0.5">{{ dev.ip_address }}</div>
                 </div>
               </div>
-              <div class="shrink-0">
+              <div class="flex flex-wrap items-center gap-1.5">
                 {{ device_status_badge(dev.admin_status, dev.admin_status_label) }}
+                {{ demo_badge(dev.is_demo) }}
               </div>
             </div>
 

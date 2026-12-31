@@ -1,17 +1,17 @@
 @echo off
-title NetGuard Home IP - Servidor de Tesis
+title NetAdmin - Servidor Local Wi-Fi
+set FLASK_DEBUG=0
 echo ========================================================
-echo   Iniciando NetGuard Home IP - Sistema Web de Tesis
+echo   Iniciando NetAdmin (NetGuard Home IP) - Servidor Local
 echo ========================================================
 echo.
-echo [INFO] El sistema escuchara en la PC y en la red Wi-Fi actual
-echo        (Mini-Modem / Router) para que pueda abrirse desde el telefono.
-echo [INFO] Si Windows solicita permiso de Firewall para Python,
-echo        seleccione "Redes privadas" y haga clic en "Permitir acceso".
+echo [INFO] Proceso unificado: Web (5000) y Proxy (8888)
+echo        comparten cache, politicas y eventos en memoria.
+echo [INFO] Modo depuracion desactivado por seguridad.
 echo.
 cd /d "%~dp0"
-echo Abriendo navegador en http://127.0.0.1:5000...
+echo Abriendo navegador en http://127.0.0.1:5000 ...
 start http://127.0.0.1:5000
-echo Ejecutando servidor Flask (run.py)...
-py run.py || python run.py
+echo Ejecutando run.py ...
+py -3.14 run.py || py run.py || python run.py
 pause

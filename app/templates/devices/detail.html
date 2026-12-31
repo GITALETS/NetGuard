@@ -660,7 +660,13 @@
         </form>
 
         <!-- Opción 4: Apagar Internet -->
-        <form method="POST" action="{{ url_for('devices.family_access', device_id=device.id) }}" class="surface-subtle p-5 flex flex-col justify-between space-y-3 rounded-xl border {% if family_mode == 'block' %}border-rose-600/80 bg-rose-950/20{% else %}border-slate-800{% endif %}">
+        <form
+          method="POST"
+          action="{{ url_for('devices.family_access', device_id=device.id) }}"
+          data-confirm-title="Apagar conexión de {{ device.name }}"
+          data-confirm-message="¿Deseas bloquear totalmente el acceso a Internet para '{{ device.name }}'? Puedes volver a activarlo cuando quieras."
+          class="surface-subtle p-5 flex flex-col justify-between space-y-3 rounded-xl border {% if family_mode == 'block' %}border-rose-600/80 bg-rose-950/20{% else %}border-slate-800{% endif %}"
+        >
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
           <input type="hidden" name="mode" value="block" />
           <div class="space-y-1.5">

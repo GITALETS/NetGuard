@@ -553,7 +553,7 @@ html[data-theme="light"] .text-indigo-100 {
   background-color: var(--bg-surface);
   border-color: var(--border-subtle);
   box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.12);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
 }
 
 .mobile-bottom-item {
@@ -569,27 +569,114 @@ html[data-theme="light"] .text-indigo-100 {
   text-decoration: none;
   transition: color 0.15s ease;
   touch-action: manipulation;
+  min-height: 48px;
 }
 
 .mobile-bottom-item.active {
   color: var(--accent-primary);
 }
 
-@media (max-width: 640px) {
-  .form-input-dark,
-  .form-select-dark {
-    min-height: 42px;
-    font-size: 16px; /* Previene zoom automático en Safari iOS al tocar campos */
+/* Prevención de desbordamiento horizontal y accesibilidad de foco */
+html,
+body {
+  overflow-x: clip;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+input,
+select,
+textarea,
+button[type="submit"] {
+  scroll-margin-bottom: 108px;
+}
+
+.app-footer {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Menú lateral plegable en escritorio (>= 1024px) */
+@media (min-width: 1024px) {
+  .app-sidebar-panel {
+    transition: width 0.18s ease, min-width 0.18s ease, max-width 0.18s ease;
   }
 
+  html[data-sidebar="collapsed"] .app-sidebar-panel {
+    width: 74px;
+    min-width: 74px;
+    max-width: 74px;
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-label,
+  html[data-sidebar="collapsed"] .sidebar-badge {
+    display: none;
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-brand-row {
+    flex-direction: column;
+    justify-content: center;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  html[data-sidebar="collapsed"] .nav-item-link {
+    justify-content: center;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-user-row {
+    justify-content: center;
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-collapse-icon {
+    transform: rotate(180deg);
+  }
+
+  .app-footer {
+    padding-bottom: 1.5rem;
+  }
+}
+
+@media (max-width: 1023px) {
   .btn-primary,
   .btn-secondary {
     min-height: 40px;
     touch-action: manipulation;
   }
+}
+
+@media (max-width: 640px) {
+  .form-input-dark,
+  .form-select-dark,
+  .form-textarea-dark {
+    min-height: 42px;
+    font-size: 16px; /* Previene zoom automático en Safari iOS al tocar campos */
+  }
 
   button.w-full,
   a.w-full {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .header-actions-group .btn-primary,
+  .header-actions-group .btn-secondary {
+    flex: 0 1 auto;
+  }
+}
+
+@media (max-width: 380px) {
+  .btn-primary,
+  .btn-secondary {
     white-space: normal;
     text-align: center;
   }

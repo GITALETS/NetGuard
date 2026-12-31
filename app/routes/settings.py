@@ -14,10 +14,12 @@ from app.models.policy import AccessPolicy
 from app.models.router_event import RouterSyncLog
 from app.models.schedule import AccessSchedule
 from app.models.user import User
-from app.routes.decorators import write_permission_required
+from app.routes.decorators import admin_required, write_permission_required
 from app.services.audit_service import log_audit_event
 from app.services.demo_seed_service import clear_laboratory_demo_data, seed_laboratory_demo_data
+from app.services.intermediary_proxy import get_proxy_status, restart_intermediary_proxy_server
 from app.services.router_adapter import get_router_adapter
+from app.services.system_settings_service import get_strict_whitelist_mode, set_strict_whitelist_mode
 from config import sanitize_database_uri
 
 settings_bp = Blueprint("settings", __name__, url_prefix="/settings")
@@ -91,7 +93,61 @@ def index():
         db_health=db_health,
         adapter_info=adapter_info,
         recent_sync_logs=recent_sync_logs,
+        strict_whitelist_enabled=get_strict_whitelist_mode(),
+        proxy_status=get_proxy_status(),
     )
+
+
+@settings_bp.route("/whitelist", methods=["POST"])
+@login_required
+@admin_required
+def toggle_whitelist():
+    """Activa o desactiva el Modo Lista Blanca Estricta para equipos desconocidos."""
+    raw_enabled = (request.form.get("enabled") or "").strip().lower()
+    enabled = raw_enabled in ("1", "true", "on", "yes")
+    set_strict_whitelist_mode(enabled, user_id=current_user.id)
+    if enabled:
+        flash(
+            "Modo Lista Blanca Estricta activado: los equipos desconocidos que pasen por el proxy "
+            "quedarán bloqueados hasta ser registrados y autorizados.",
+            "success",
+        )
+    else:
+        flash(
+            "Modo Lista Blanca Estricta desactivado: los equipos desconocidos podrán navegar "
+            "por defecto mientras se registran.",
+            "info",
+        )
+    return redirect(url_for("settings.index"))
+
+
+@settings_bp.route("/restart-proxy", methods=["POST"])
+@login_required
+@admin_required
+def restart_proxy():
+    """Reinicia de forma controlada el hilo del Proxy Intermediario."""
+    ok = restart_intermediary_proxy_server(flask_app=current_app._get_current_object())
+    status = get_proxy_status()
+    log_audit_event(
+        event_type="PROXY_MANUAL_RESTART",
+        module="system",
+        description=(
+            f"Reinicio manual del Proxy Intermediario en puerto {status['port']}: "
+            + ("exitoso." if ok else f"fallido ({status.get('last_error') or 'error'}).")
+        ),
+        severity="security" if ok else "warning",
+        user_id=current_user.id,
+        metadata={"ok": ok, "port": status["port"], "restart_count": status["restart_count"]},
+        commit=True,
+    )
+    if ok:
+        flash(f"Proxy Intermediario reiniciado correctamente en el puerto {status['port']}.", "success")
+    else:
+        flash(
+            f"No fue posible reiniciar el Proxy Intermediario: {status.get('last_error') or 'puerto ocupado'}.",
+            "error",
+        )
+    return redirect(url_for("settings.index"))
 
 
 @settings_bp.route("/switch-adapter", methods=["POST"])
